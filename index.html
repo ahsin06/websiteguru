@@ -254,14 +254,19 @@
         heroTitleGradient: 'Madrasah Unggul',
         heroSubtitle: 'Kumpulan aplikasi belajar mengajar terpadu untuk guru MI, MTs, dan MA. Susun perangkat ajar, evaluasi interaktif, dan administrasi kelas dalam satu portal.',
         logoUrl: '',
-        adminName: 'Ahsin Latif',
+        adminName: 'Ust. H. Muhammad Ridwan, M.Pd',
         adminWhatsapp: '6281234567890',
         adminBankName: 'Bank Syariah Indonesia (BSI)',
         adminAccountNumber: '7123456789',
-        infaqAmount: 'Rp 50.000'
+        infaqAmount: 'Rp 50.000',
+        announcementActive: true,
+        announcementTitle: 'Informasi Pembaruan Perangkat Ajar Semester Genap',
+        announcementText: 'Assalamualaikum Bapak/Ibu Guru Madrasah. Silakan eksplorasi modul ajar Kurikulum Merdeka terbaru dan hubungi Admin apabila membutuhkan aktivasi akun atau bantuan teknis.'
       },
       apps: [],
-      guruList: []
+      guruList: [],
+      chats: [],
+      selectedChatGuruId: null
     };
 
     // =========================================================================
@@ -358,6 +363,27 @@
         { id: 'sess-2', name: 'Administrator Madrasah', role: 'Admin', lastSeen: Date.now() }
       ];
 
+      state.chats = [
+        {
+          id: 'demo-chat-1',
+          guruId: 'demo-guru-1',
+          guruName: 'Ahmad Fauzi, S.Pd.I',
+          guruMadrasah: 'MTsN 1 Kota Nusantara',
+          senderRole: 'guru',
+          text: 'Assalamualaikum Admin, izin bertanya apakah modul ajar Fiqih kelas 8 sudah tersedia?',
+          createdAt: Date.now() - 3600000
+        },
+        {
+          id: 'demo-chat-2',
+          guruId: 'demo-guru-1',
+          guruName: 'Ahmad Fauzi, S.Pd.I',
+          guruMadrasah: 'MTsN 1 Kota Nusantara',
+          senderRole: 'admin',
+          text: 'Waalaikumsalam Pak Ahmad, sudah tersedia di kategori Perangkat Ajar. Silakan langsung dicek.',
+          createdAt: Date.now() - 1800000
+        }
+      ];
+
       // Pulihkan sesi Preview saat halaman di-refresh
       if (savedMeta?.role === 'admin') {
         state.currentUser = {
@@ -434,6 +460,14 @@
           .map(d => ({ id: d.id, ...d.data() }))
           .filter(u => u.lastSeen && (now - u.lastSeen) < 120000);
         render();
+      });
+
+      // Listener Pesan Live Chat Member & Admin
+      onSnapshot(query(collection(db, 'chats'), orderBy('createdAt', 'asc')), (snapshot) => {
+        state.chats = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        render();
+      }, (err) => {
+        console.error('Error memuat chats:', err);
       });
 
       updateOnlineHeartbeat();
@@ -1366,13 +1400,16 @@
         heroTitleWhite: document.getElementById('set-hero-white').value.trim(),
         heroTitleGradient: document.getElementById('set-hero-grad').value.trim(),
         heroSubtitle: document.getElementById('set-hero-sub').value.trim(),
-        logoUrl: state.settings.logoUrl || ''
+        logoUrl: state.settings.logoUrl || '',
+        announcementActive: document.getElementById('set-ann-active').checked,
+        announcementTitle: document.getElementById('set-ann-title').value.trim(),
+        announcementText: document.getElementById('set-ann-text').value.trim()
       };
 
       state.settings = { ...state.settings, ...newSettings };
 
       if (IS_PREVIEW) {
-        showToast('Pengaturan & Logo Portal diperbarui (Mode Preview).');
+        showToast('Pengaturan, Pengumuman & Logo Portal diperbarui (Mode Preview).');
         render();
         return;
       }
@@ -1380,11 +1417,104 @@
       try {
         const { doc, setDoc } = firestoreApi;
         await setDoc(doc(db, 'settings', 'portal_config'), newSettings, { merge: true });
-        showToast('Pengaturan & Logo Portal berhasil disimpan ke Firestore!');
+        showToast('Pengaturan, Pengumuman & Logo Portal berhasil disimpan ke Firestore!');
       } catch (err) {
         showToast('Gagal menyimpan pengaturan: ' + err.message, 'error');
       }
     };
+
+    // =========================================================================
+    // LIVE CHAT MEMBER (GURU) DENGAN ADMIN
+    // =========================================================================
+    window.openLiveChatFromLanding = function() {
+      if (!state.currentUser) {
+        showToast('Silakan masuk menggunakan akun Guru untuk memulai Live Chat dengan Admin.', 'info');
+        openAuthModal('guru');
+        return;
+      }
+      if (state.currentUser.role === 'guru') {
+        setActiveTab('chat_admin');
+      } else {
+        setActiveTab('chat_member');
+      }
+    };
+
+    window.selectChatThread = function(guruId) {
+      state.selectedChatGuruId = guruId;
+      render();
+      setTimeout(() => {
+        const box = document.getElementById('chat-messages-box');
+        if (box) box.scrollTop = box.scrollHeight;
+      }, 30);
+    };
+
+    window.handleSendChatMessage = async function(e) {
+      e.preventDefault();
+      const input = document.getElementById('chat-message-input');
+      const text = input?.value.trim();
+      if (!text || !state.currentUser) return;
+
+      const isAdmin = state.currentUser.role === 'admin';
+      let targetGuruId = '';
+      let targetGuruName = '';
+      let targetGuruMadrasah = '';
+
+      if (isAdmin) {
+        targetGuruId = state.selectedChatGuruId;
+        if (!targetGuruId) {
+          showToast('Pilih salah satu guru terlebih dahulu untuk membalas pesan.', 'error');
+          return;
+        }
+        const guruObj = state.guruList.find(g => g.id === targetGuruId) || state.chats.find(c => c.guruId === targetGuruId);
+        targetGuruName = guruObj?.nama || guruObj?.guruName || 'Guru Madrasah';
+        targetGuruMadrasah = guruObj?.madrasah || guruObj?.guruMadrasah || '';
+      } else {
+        targetGuruId = state.currentUser.data.id;
+        targetGuruName = state.currentUser.data.nama;
+        targetGuruMadrasah = state.currentUser.data.madrasah || '';
+      }
+
+      const newMsg = {
+        guruId: targetGuruId,
+        guruName: targetGuruName,
+        guruMadrasah: targetGuruMadrasah,
+        senderRole: isAdmin ? 'admin' : 'guru',
+        text,
+        createdAt: Date.now()
+      };
+
+      input.value = '';
+
+      if (IS_PREVIEW) {
+        state.chats.push({ id: 'chat-' + Date.now(), ...newMsg });
+        render();
+        setTimeout(() => {
+          const box = document.getElementById('chat-messages-box');
+          if (box) box.scrollTop = box.scrollHeight;
+        }, 30);
+        return;
+      }
+
+      try {
+        const { collection, addDoc } = firestoreApi;
+        await addDoc(collection(db, 'chats'), newMsg);
+        setTimeout(() => {
+          const box = document.getElementById('chat-messages-box');
+          if (box) box.scrollTop = box.scrollHeight;
+        }, 50);
+      } catch (err) {
+        showToast('Gagal mengirim pesan: ' + err.message, 'error');
+      }
+    };
+
+    function formatChatTime(ts) {
+      if (!ts) return '';
+      try {
+        return new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      } catch (e) {
+        return '';
+      }
+    }
 
     // =========================================================================
     // FILTER & PENCARIAN
@@ -1505,6 +1635,10 @@
       const dynamicCategories = ['Semua', ...new Set(state.apps.map(a => a.category).filter(Boolean))];
       const jenjangs = ['Semua', 'MI', 'MTs', 'MA'];
       const onlineCount = Math.max(1, state.onlineUsers.length);
+      const waClean = (state.settings.adminWhatsapp || '').replace(/[^0-9]/g, '');
+      const waDirectUrl = waClean
+        ? `https://wa.me/${waClean}?text=${encodeURIComponent('Assalamualaikum Admin ' + state.settings.portalName + ', saya ingin bertanya terkait informasi portal belajar mengajar.')}`
+        : '#';
 
       return `
         <!-- Preview Mode Top Ribbon -->
@@ -1575,9 +1709,41 @@
           </h1>
 
           <!-- Hero Subtitle -->
-          <p class="text-sm sm:text-base text-slate-400 max-w-2xl leading-relaxed mb-10">
+          <p class="text-sm sm:text-base text-slate-400 max-w-2xl leading-relaxed mb-7">
             ${escapeHtml(state.settings.heroSubtitle)}
           </p>
+
+          <!-- Tombol Kontak WhatsApp Admin & Live Chat Member di Landing Page -->
+          <div class="flex flex-wrap items-center justify-center gap-3 mb-8">
+            ${waClean ? `
+              <a href="${waDirectUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-xs font-semibold transition">
+                <i data-lucide="phone-call" class="w-4 h-4 text-emerald-400"></i>
+                <span>WhatsApp Admin: <strong>${escapeHtml(state.settings.adminWhatsapp)}</strong></span>
+              </a>
+            ` : ''}
+            <button onclick="openLiveChatFromLanding()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/30 text-purple-200 text-xs font-semibold transition">
+              <i data-lucide="messages-square" class="w-4 h-4 text-pink-400"></i>
+              <span>Live Chat dengan Admin</span>
+            </button>
+          </div>
+
+          <!-- Kolom Pengumuman / Informasi Resmi dari Admin -->
+          ${state.settings.announcementActive && (state.settings.announcementTitle || state.settings.announcementText) ? `
+            <section class="w-full mb-8 text-left">
+              <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-amber-400/30 bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-pink-500/10 shadow-lg flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div class="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center shrink-0 text-amber-300">
+                  <i data-lucide="megaphone" class="w-5 h-5"></i>
+                </div>
+                <div class="flex-1">
+                  <div class="flex flex-wrap items-center gap-2 mb-1">
+                    <span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider">Pengumuman Admin</span>
+                    <h2 class="text-sm sm:text-base font-bold text-white">${escapeHtml(state.settings.announcementTitle)}</h2>
+                  </div>
+                  <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">${escapeHtml(state.settings.announcementText)}</p>
+                </div>
+              </div>
+            </section>
+          ` : ''}
 
           <!-- Main Aurora Glassmorphic Workspace Box -->
           <section id="eksplorasi-kbm" class="w-full glass-panel shadow-aurora-glow rounded-3xl p-4 sm:p-7 text-left border border-white/10">
@@ -1688,11 +1854,13 @@
       const menuItems = isAdmin ? [
         { id: 'kelola_apps', label: 'Kelola Aplikasi', icon: 'layers' },
         { id: 'kelola_guru', label: 'Data Guru', icon: 'users', badge: pendingCount },
+        { id: 'chat_member', label: 'Pesan Member', icon: 'messages-square' },
         { id: 'profil_admin', label: 'Profil Admin', icon: 'user-check' },
-        { id: 'pengaturan', label: 'Portal & Logo', icon: 'settings' }
+        { id: 'pengaturan', label: 'Portal & Info', icon: 'settings' }
       ] : [
         { id: 'katalog', label: 'Katalog KBM', icon: 'compass' },
         { id: 'favorit', label: 'Favorit Saya', icon: 'heart' },
+        { id: 'chat_admin', label: 'Chat Admin', icon: 'messages-square' },
         { id: 'profil', label: 'Profil Guru', icon: 'user' }
       ];
 
@@ -1773,6 +1941,56 @@
 
     function renderGuruContent() {
       const guru = state.currentUser.data;
+
+      if (state.activeTab === 'chat_admin') {
+        const myMessages = state.chats.filter(c => c.guruId === guru.id);
+        const waClean = (state.settings.adminWhatsapp || '').replace(/[^0-9]/g, '');
+        return `
+          <div class="max-w-3xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <div>
+                <h2 class="text-xl font-bold text-white">Live Chat dengan Administrator</h2>
+                <p class="text-xs text-slate-400">Kirim pertanyaan, konsultasi perangkat ajar, atau konfirmasi langsung ke Admin (${escapeHtml(state.settings.adminName || 'Admin')}).</p>
+              </div>
+              ${waClean ? `
+                <a href="https://wa.me/${waClean}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 self-start transition">
+                  <i data-lucide="phone-call" class="w-3.5 h-3.5"></i> WA: ${escapeHtml(state.settings.adminWhatsapp)}
+                </a>
+              ` : ''}
+            </div>
+
+            <div class="glass-panel rounded-3xl border border-white/10 overflow-hidden flex flex-col h-[460px]">
+              <div id="chat-messages-box" class="flex-1 p-5 overflow-y-auto space-y-3">
+                ${myMessages.length > 0 ? myMessages.map(m => {
+                  const isMine = m.senderRole === 'guru';
+                  return `
+                    <div class="flex flex-col ${isMine ? 'items-end' : 'items-start'}">
+                      <span class="text-[10px] text-slate-400 mb-1 px-1">${isMine ? 'Anda' : 'Admin (' + escapeHtml(state.settings.adminName || 'Admin') + ')'} • ${formatChatTime(m.createdAt)}</span>
+                      <div class="max-w-[80%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed ${isMine ? 'bg-gradient-to-r from-pink-500 to-purple-600 text-white rounded-br-sm' : 'bg-white/10 border border-white/10 text-slate-100 rounded-bl-sm'}">
+                        ${escapeHtml(m.text)}
+                      </div>
+                    </div>
+                  `;
+                }).join('') : `
+                  <div class="h-full flex flex-col items-center justify-center text-center text-slate-400">
+                    <i data-lucide="message-circle" class="w-8 h-8 text-purple-400 mb-2"></i>
+                    <p class="text-xs font-semibold text-white">Belum ada riwayat percakapan</p>
+                    <p class="text-[11px] max-w-xs mt-1">Tulis pesan pertama Anda di bawah ini untuk berkomunikasi dengan Admin.</p>
+                  </div>
+                `}
+              </div>
+
+              <form onsubmit="handleSendChatMessage(event)" class="p-3.5 bg-[#0B0B14]/80 border-t border-white/10 flex items-center gap-2.5">
+                <input type="text" id="chat-message-input" required placeholder="Ketik pesan untuk Admin..." class="flex-1 px-4 py-2.5 rounded-xl bg-[#131424] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500" />
+                <button type="submit" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-semibold shadow-aurora-btn flex items-center gap-1.5">
+                  <span>Kirim</span>
+                  <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                </button>
+              </form>
+            </div>
+          </div>
+        `;
+      }
 
       if (state.activeTab === 'favorit') {
         const favApps = state.apps.filter(a => guru.favorites?.includes(a.id));
@@ -1864,6 +2082,86 @@
     }
 
     function renderAdminContent() {
+      // TAB CHAT MEMBER (ADMIN MEMBALAS PESAN GURU)
+      if (state.activeTab === 'chat_member') {
+        const guruThreadsMap = new Map();
+        state.guruList.forEach(g => {
+          guruThreadsMap.set(g.id, { guruId: g.id, nama: g.nama, madrasah: g.madrasah, lastMsg: null });
+        });
+        state.chats.forEach(c => {
+          const prev = guruThreadsMap.get(c.guruId) || { guruId: c.guruId, nama: c.guruName || 'Guru', madrasah: c.guruMadrasah || '' };
+          prev.lastMsg = c;
+          guruThreadsMap.set(c.guruId, prev);
+        });
+        const threads = Array.from(guruThreadsMap.values());
+        if (!state.selectedChatGuruId && threads.length > 0) {
+          const withMsg = threads.find(t => t.lastMsg);
+          state.selectedChatGuruId = (withMsg || threads[0]).guruId;
+        }
+        const activeThread = threads.find(t => t.guruId === state.selectedChatGuruId);
+        const activeMessages = state.chats.filter(c => c.guruId === state.selectedChatGuruId);
+
+        return `
+          <div class="mb-5">
+            <h2 class="text-xl font-bold text-white">Live Chat Member (Guru)</h2>
+            <p class="text-xs text-slate-400">Balas pesan, pertanyaan, dan konfirmasi dari para guru secara real-time.</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 h-[500px]">
+            <!-- Daftar Guru / Percakapan -->
+            <div class="glass-panel rounded-3xl border border-white/10 p-3 overflow-y-auto space-y-1.5">
+              <div class="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">Daftar Member Guru</div>
+              ${threads.length > 0 ? threads.map(t => `
+                <button onclick="selectChatThread('${t.guruId}')" class="w-full text-left p-3 rounded-2xl transition border ${state.selectedChatGuruId === t.guruId ? 'bg-purple-500/20 border-purple-400/40' : 'bg-white/[0.02] border-transparent hover:bg-white/5'}">
+                  <div class="text-xs font-bold text-white truncate">${escapeHtml(t.nama)}</div>
+                  <div class="text-[11px] text-slate-400 truncate">${escapeHtml(t.madrasah)}</div>
+                  ${t.lastMsg ? `<div class="text-[11px] text-pink-300 truncate mt-1">"${escapeHtml(t.lastMsg.text)}"</div>` : `<div class="text-[10px] text-slate-500 mt-1">Belum ada pesan</div>`}
+                </button>
+              `).join('') : `<p class="text-xs text-slate-400 p-4 text-center">Belum ada data guru.</p>`}
+            </div>
+
+            <!-- Area Percakapan Aktif -->
+            <div class="lg:col-span-2 glass-panel rounded-3xl border border-white/10 overflow-hidden flex flex-col">
+              ${activeThread ? `
+                <div class="px-5 py-3.5 bg-white/[0.03] border-b border-white/10 flex items-center justify-between">
+                  <div>
+                    <div class="text-sm font-bold text-white">${escapeHtml(activeThread.nama)}</div>
+                    <div class="text-[11px] text-slate-400">${escapeHtml(activeThread.madrasah)}</div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">Direct Chat</span>
+                </div>
+
+                <div id="chat-messages-box" class="flex-1 p-5 overflow-y-auto space-y-3">
+                  ${activeMessages.length > 0 ? activeMessages.map(m => {
+                    const isMine = m.senderRole === 'admin';
+                    return `
+                      <div class="flex flex-col ${isMine ? 'items-end' : 'items-start'}">
+                        <span class="text-[10px] text-slate-400 mb-1 px-1">${isMine ? 'Anda (Admin)' : escapeHtml(activeThread.nama)} • ${formatChatTime(m.createdAt)}</span>
+                        <div class="max-w-[80%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed ${isMine ? 'bg-gradient-to-r from-purple-600 to-cyan-500 text-white rounded-br-sm' : 'bg-white/10 border border-white/10 text-slate-100 rounded-bl-sm'}">
+                          ${escapeHtml(m.text)}
+                        </div>
+                      </div>
+                    `;
+                  }).join('') : `
+                    <div class="h-full flex items-center justify-center text-xs text-slate-400">Mulai percakapan dengan ${escapeHtml(activeThread.nama)}.</div>
+                  `}
+                </div>
+
+                <form onsubmit="handleSendChatMessage(event)" class="p-3.5 bg-[#0B0B14]/80 border-t border-white/10 flex items-center gap-2.5">
+                  <input type="text" id="chat-message-input" required placeholder="Tulis balasan untuk ${escapeHtml(activeThread.nama)}..." class="flex-1 px-4 py-2.5 rounded-xl bg-[#131424] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500" />
+                  <button type="submit" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-semibold shadow-aurora-btn flex items-center gap-1.5">
+                    <span>Balas</span>
+                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                  </button>
+                </form>
+              ` : `
+                <div class="h-full flex items-center justify-center text-xs text-slate-400">Pilih member guru di sebelah kiri untuk membuka chat.</div>
+              `}
+            </div>
+          </div>
+        `;
+      }
+
       // TAB 1: KELOLA DATA GURU (APPROVE, TAMBAH, EDIT, HAPUS)
       if (state.activeTab === 'kelola_guru') {
         const pendingCount = state.guruList.filter(g => g.status === 'pending').length;
@@ -1944,7 +2242,7 @@
             <form onsubmit="handleSaveAdminProfile(event)" class="glass-panel rounded-3xl p-6 space-y-4">
               <div>
                 <label class="block text-xs font-medium text-slate-300 mb-1">Nama Lengkap Admin</label>
-                <input type="text" id="adm-prof-name" required value="${escapeHtml(state.settings.adminName || '')}" placeholder="Contoh: Ahsin Latif" class="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B14] border border-white/10 text-sm text-white focus:outline-none focus:border-purple-500" />
+                <input type="text" id="adm-prof-name" required value="${escapeHtml(state.settings.adminName || '')}" placeholder="Contoh: Ust. H. Muhammad Ridwan, M.Pd" class="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B14] border border-white/10 text-sm text-white focus:outline-none focus:border-purple-500" />
               </div>
 
               <div>
@@ -2027,10 +2325,32 @@
               </div>
               <div>
                 <label class="block text-xs font-medium text-slate-300 mb-1">Subjudul Hero</label>
-                <textarea id="set-hero-sub" rows="3" required class="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B14] border border-white/10 text-sm text-white">${escapeHtml(state.settings.heroSubtitle)}</textarea>
+                <textarea id="set-hero-sub" rows="2" required class="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B14] border border-white/10 text-sm text-white">${escapeHtml(state.settings.heroSubtitle)}</textarea>
               </div>
+
+              <!-- Pengaturan Kolom Pengumuman / Informasi Landing Page -->
+              <div class="p-4 rounded-2xl bg-amber-500/[0.06] border border-amber-400/25 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <i data-lucide="megaphone" class="w-4 h-4"></i> Pengumuman / Informasi Landing Page
+                  </span>
+                  <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input type="checkbox" id="set-ann-active" ${state.settings.announcementActive !== false ? 'checked' : ''} class="rounded accent-purple-500" />
+                    <span>Tampilkan</span>
+                  </label>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Judul Pengumuman</label>
+                  <input type="text" id="set-ann-title" value="${escapeHtml(state.settings.announcementTitle || '')}" placeholder="Contoh: Jadwal Workshop Digitalisasi Madrasah" class="w-full px-3.5 py-2 rounded-xl bg-[#0B0B14] border border-white/10 text-sm text-white" />
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Isi Pengumuman / Informasi</label>
+                  <textarea id="set-ann-text" rows="2" placeholder="Tuliskan informasi penting untuk seluruh pengunjung & guru..." class="w-full px-3.5 py-2 rounded-xl bg-[#0B0B14] border border-white/10 text-sm text-white">${escapeHtml(state.settings.announcementText || '')}</textarea>
+                </div>
+              </div>
+
               <button type="submit" class="px-6 py-3 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-semibold shadow-aurora-btn hover:opacity-95 transition">
-                Simpan Pengaturan & Logo
+                Simpan Pengaturan, Pengumuman & Logo
               </button>
             </form>
           </div>
